@@ -3,7 +3,7 @@
    -------------------------------------------------------------
    你只需要维护下面两块，其余代码不用动：
 
-   1) META   —— 单据抬头（投保人、车辆、保险期间……）
+   1) META   —— 单据抬头（保险期间、报价截止……）
    2) QUOTES —— 每家保险公司一条记录
 
    金额单位统一为「元」。留空 / null 一律当成「还没填」，
@@ -45,17 +45,55 @@
 /* ---------- 1. 抬头信息 ---------- */
 const META = {
   serial: '2026-1203-01',
-  owner: '',        // 投保人
-  vehicle: '',      // 被保险车辆（车型 / 车牌）
-  period: '',       // 保险期间
-  region: '',       // 投保地区
-  updatedAt: '',    // 报价截至日期
-  note: ''          // 抬头备注
+  period: '2026-12-28 / 2027-01-01 起保一年',
+  updatedAt: '',                // 报价截至日期
+  note: ''                      // 抬头备注
 };
 
 /* ---------- 2. 报价数据 ---------- */
 const QUOTES = [
-  // 把各家报价填在这里，格式见文件顶部注释
+  {
+    company: '太平洋保险 · 不含车损',
+    premium: {
+      compulsory: 950,          // 交强险
+      vehicleDamage: 0,        // 未含车损（明确不投保，记 0 而非空）
+      thirdPartyLimit: '300万',
+      thirdParty: 837.72,      // 三者险
+      driverLimit: '30万',
+      driver: 288,             // 驾乘险（行车无忧C版）
+      medicalOutside: 37.95,   // 医保外用药责任
+      other: 0,                // 附加增值服务（道路救援2次，免费）
+      vehicleTax: 300,         // 车船税
+      total: 2413.67           // 报价单实付总额
+    },
+    discount: { ncd: '连续承保 0 年', factor: '', note: '商业险续保，承保期间出险 0 次' },
+    service: { claimDays: '', roadside: '道路救援 2 次（免费）', gift: '', autoDebit: '' },
+    period: '保期 2027-01-01 至 2028-01-01',
+    quoteDate: '',
+    agent: '',
+    remark: '不含车损险；交强险与商业险期间 2027-01-01 至 2028-01-01，行车无忧C版期间 2027-01-01 至 2027-12-31；驾乘险保障：驾驶座 30 万、乘客 30 万/座、意外医疗 15 万/座、住院津贴 100 元/天/座、救护车 200 元/座、公共交通意外 25 万、随车行李 3000 元/车'
+  },
+  {
+    company: '太平洋保险 · 含车损',
+    premium: {
+      compulsory: 950,
+      vehicleDamage: 1656.63,
+      thirdPartyLimit: '300万',
+      thirdParty: 773.28,
+      driverLimit: '30万',
+      driver: 288,
+      medicalOutside: 35.04,
+      other: 0,
+      vehicleTax: 300,
+      total: 4002.95
+    },
+    discount: { ncd: '连续承保 0 年', factor: '', note: '商业险续保，承保期间出险 0 次' },
+    service: { claimDays: '', roadside: '道路救援 7 次（免费）', gift: '代驾 3 次、安全检测 A档1次+D档1次、代办过检 B级（均免费）', autoDebit: '' },
+    period: '保期 2026-12-28 至 2027-12-28',
+    quoteDate: '',
+    agent: '',
+    remark: '含车损险；交强险与商业险期间 2026-12-28 至 2027-12-28，行车无忧C版期间 2027-01-01 至 2027-12-31；驾乘险保障与不含车损版一致'
+  }
 ];
 
 /* 没有真实数据时显示的占位列 */
@@ -68,11 +106,13 @@ const ROWS = [
   { path: 'premium.vehicleDamage', label: '商业车险 · 车损', type: 'money' },
   { path: 'premium.thirdPartyLimit', label: '三者险保额', type: 'text', note: '按万计' },
   { path: 'premium.thirdParty', label: '三者险保费', type: 'money' },
-  { path: 'premium.driver', label: '驾乘人员补充', type: 'money' },
   { path: 'premium.medicalOutside', label: '医保外用药责任', type: 'money' },
   { path: 'premium.other', label: '其他附加险', type: 'money' },
-  { key: 'commercialSubtotal', label: '商业险小计', type: 'money', computed: true },
-  { key: 'total', label: '总保费', type: 'money', computed: true, total: true },
+  { key: 'commercialSubtotal', label: '商业险小计', type: 'money', computed: true, note: '不含驾乘与车船税' },
+  { path: 'premium.driverLimit', label: '驾乘险保额（每座）', type: 'text' },
+  { path: 'premium.driver', label: '驾乘险保费', type: 'money' },
+  { path: 'premium.vehicleTax', label: '车船税', type: 'money', note: '随单代收' },
+  { key: 'total', label: '总合计（应付）', type: 'money', computed: true, total: true, note: '实付' },
   { group: '优惠与系数' },
   { path: 'discount.ncd', label: '无赔款优待系数', type: 'text' },
   { path: 'discount.factor', label: '商业险系数 / 折扣', type: 'text' },
@@ -87,19 +127,17 @@ const ROWS = [
   { path: 'remark', label: '备注', type: 'text', note: '长文本' }
 ];
 
+/* 商业险 = 车损 + 三者 + 医保外用药 + 其他附加险（与报价单「商业险合计」口径一致）
+   驾乘险与车船税不计入商业险，单独在下方列示 */
 const COMMERCIAL_PATHS = [
   'premium.vehicleDamage',
   'premium.thirdParty',
-  'premium.driver',
   'premium.medicalOutside',
   'premium.other'
 ];
 
 const META_FIELDS = [
-  ['投保人', 'owner'],
-  ['被保险车辆', 'vehicle'],
   ['保险期间', 'period'],
-  ['投保地区', 'region'],
   ['报价截至', 'updatedAt'],
   ['备注', 'note']
 ];
@@ -138,18 +176,23 @@ function computeTotals(q){
   const commercialMissing = parts.some(function(v){ return v === null; });
   const knownCommercial = parts.reduce(function(a, b){ return a + (b === null ? 0 : b); }, 0);
   const commercial = commercialMissing ? null : knownCommercial;
-  const missing = compulsory === null || commercialMissing;
+  const tax = num(getPath(q, 'premium.vehicleTax'));
+  const driver = num(getPath(q, 'premium.driver'));
+  const vehicleDamage = num(getPath(q, 'premium.vehicleDamage'));
+  const missing = compulsory === null || commercialMissing || tax === null || driver === null;
 
   if (explicit !== null){
-    return { total: explicit, commercial: commercial, compulsory: compulsory, complete: true, partial: false };
+    return { total: explicit, commercial: commercial, compulsory: compulsory, tax: tax, driver: driver,
+      vehicleDamage: vehicleDamage, complete: true, partial: false };
   }
   let total = null;
   if (!missing){
-    total = knownCommercial + compulsory;
-  } else if (compulsory !== null || knownCommercial > 0){
-    total = knownCommercial + (compulsory || 0);
+    total = knownCommercial + compulsory + tax + driver;
+  } else if (compulsory !== null || knownCommercial > 0 || driver !== null){
+    total = knownCommercial + (compulsory || 0) + (tax || 0) + (driver || 0);
   }
-  return { total: total, commercial: commercial, compulsory: compulsory, complete: !missing, partial: missing && total !== null };
+  return { total: total, commercial: commercial, compulsory: compulsory, tax: tax, driver: driver,
+    vehicleDamage: vehicleDamage, complete: !missing, partial: missing && total !== null };
 }
 
 /* ---------- 5. 状态与渲染 ---------- */
@@ -224,7 +267,7 @@ function renderHead(cols){
     const meta = el('div', 'quote__meta');
     meta.textContent = col.kind === 'ph'
       ? '等待报价'
-      : (col.data.quoteDate ? '报价于 ' + col.data.quoteDate : '待补报价时间');
+      : (col.data.period || col.data.quoteDate || '待补报价时间');
     th.appendChild(meta);
 
     tr.appendChild(th);
@@ -364,7 +407,7 @@ function renderVerdict(cols){
   const best = complete[0];
   const head = el('p', 'verdict__headline');
   head.appendChild(el('em', null, best.data.company || '未命名公司'));
-  head.appendChild(document.createTextNode(' 总保费 '));
+  head.appendChild(document.createTextNode(' 总合计 '));
   head.appendChild(el('span', 'verdict__figure', money(best.totals.total)));
   box.appendChild(head);
 
@@ -399,11 +442,22 @@ function renderVerdict(cols){
       '各家三者险保额不一致（' + limitKeys.join(' / ') + '），总价不能直接横向比，先把保额对齐。'));
   }
 
+  const withDamage = real.filter(function(c){ return (c.totals.vehicleDamage || 0) > 0; });
+  const withoutDamage = real.filter(function(c){ return !(c.totals.vehicleDamage > 0); });
+  if (withDamage.length && withoutDamage.length){
+    box.appendChild(el('p', 'verdict__caution',
+      '车损险覆盖不一致：'
+      + withDamage.map(function(c){ return (c.data.company || '未命名公司') + ' 含车损 ' + money(c.totals.vehicleDamage); }).join('、')
+      + '；'
+      + withoutDamage.map(function(c){ return (c.data.company || '未命名公司') + ' 未含车损'; }).join('、')
+      + '。两者实付总额不可直接横向比，先确认是否需要车损。'));
+  }
+
   if (partial.length){
     box.appendChild(el('p', 'verdict__note',
       '另有 ' + partial.length + ' 家报价不完整，未参与比价：' + partial.map(function(c){ return c.data.company || '未命名公司'; }).join('、')));
   }
-  box.appendChild(el('p', 'verdict__note', '总保费含交强险；商业险小计 = 车损 + 三者 + 驾乘人 + 医保外用药 + 其他附加险。'));
+  box.appendChild(el('p', 'verdict__note', '总合计 = 交强险 + 商业险小计 + 驾乘险 + 车船税（与报价单实付金额一致）；商业险小计 = 车损 + 三者 + 医保外用药 + 其他附加险。'));
 }
 
 function renderMeta(){
