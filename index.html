@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>车险报价对照表</title>
+<meta name="description" content="各家车险公司报价逐项对照，最低总保费自动标出。">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="sheet">
+
+  <header class="masthead">
+    <div class="masthead__main">
+      <p class="eyebrow"><span class="eyebrow__mark"></span>车险比价<span class="eyebrow__sep">/</span>报价对照表<span class="serial" id="serial"></span></p>
+      <h1 class="title">车险报价对照表</h1>
+      <p class="standfirst">把各家公司的报价按保障项目逐项摊开，放在一起看：谁总价低、差在哪一项、条款有没有对齐。</p>
+    </div>
+    <div class="masthead__meta">
+      <dl class="meta" id="metaList"></dl>
+    </div>
+  </header>
+
+  <section class="brief" id="brief">
+    <div class="brief__mark">填</div>
+    <div class="brief__body">
+      <h2 class="brief__title">这张表还是空的</h2>
+      <p class="brief__text">把各家的报价发给我就行 —— 截图、微信文字、报价单图片都可以，我会逐项填进下面的表。填完两家以上，最低总保费会自动盖上印章。</p>
+      <ul class="brief__list">
+        <li>能填的：交强险、车损、三者（保额 + 保费）、驾乘人、医保外用药、其他附加险</li>
+        <li>顺带记：无赔款优待系数、商业险系数、出单时间、经办人、理赔时效、救援、赠送、代扣方式</li>
+        <li>填不了的项会留成「—」，不会当成 0 参与比价</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="ledger">
+    <div class="ledger__bar">
+      <h2 class="ledger__title"><span class="ledger__rule"></span>报价明细</h2>
+      <div class="ledger__tools">
+        <span class="tally" id="tally"></span>
+        <button type="button" class="tool" id="sortBtn" aria-pressed="false">按总保费排序</button>
+      </div>
+    </div>
+    <div class="ledger__scroll" id="scroll">
+      <table class="ledger-table" id="table">
+        <caption class="vh">各家车险公司报价逐项对照表</caption>
+        <thead id="thead"></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <p class="scroll-hint">← 左右滑动查看更多公司 →</p>
+  </section>
+
+  <section class="verdict" id="verdict"></section>
+
+  <footer class="colophon">
+    <p>本页为个人比价备忘，条款与价格以保险公司正式出单为准。</p>
+    <p class="colophon__meta" id="colophonMeta"></p>
+  </footer>
+
+</div>
+<script src="app.js" defer></script>
+</body>
+</html>
