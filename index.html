@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>车险报价对照表</title>
 <meta name="description" content="各家车险公司报价逐项对照，最低总保费自动标出。">
-<link rel="stylesheet" href="styles.css?v=2026-12-03.1">
+<link rel="stylesheet" href="styles.css?v=2026-12-03.2">
 </head>
 <body>
 <div class="sheet">
@@ -17,15 +17,18 @@
       <p class="standfirst">把各家公司的报价按保障项目逐项摊开，放在一起看：谁总价低、差在哪一项、条款有没有对齐。</p>
     </div>
     <div class="masthead__meta">
+      <p class="meta__title">单据信息</p>
       <dl class="meta" id="metaList"></dl>
     </div>
   </header>
+
+  <section class="verdict" id="verdict" aria-live="polite"></section>
 
   <section class="brief" id="brief">
     <div class="brief__mark">填</div>
     <div class="brief__body">
       <h2 class="brief__title">这张表还是空的</h2>
-      <p class="brief__text">把各家的报价发给我就行 —— 截图、微信文字、报价单图片都可以，我会逐项填进下面的表。填完两家以上，最低总保费会自动盖上印章。</p>
+      <p class="brief__text">把各家的报价发给我就行 —— 截图、微信文字、报价单图片都可以，我会逐项填进下面的表。填完两家以上，结论区会自动给出最低总保费和差额。</p>
       <ul class="brief__list">
         <li>能填的：交强险、车损、三者（保额 + 保费）、驾乘人、医保外用药、其他附加险</li>
         <li>顺带记：无赔款优待系数、商业险系数、出单时间、经办人、理赔时效、救援、赠送、代扣方式</li>
@@ -49,10 +52,9 @@
         <tbody id="tbody"></tbody>
       </table>
     </div>
+    <div class="cards" id="cards"></div>
     <p class="scroll-hint">← 左右滑动查看更多公司 →</p>
   </section>
-
-  <section class="verdict" id="verdict"></section>
 
   <footer class="colophon">
     <p>本页为个人比价备忘，条款与价格以保险公司正式出单为准。</p>
@@ -60,6 +62,6 @@
   </footer>
 
 </div>
-<script src="app.js?v=2026-12-03.1" defer></script>
+<script src="app.js?v=2026-12-03.2" defer></script>
 </body>
 </html>

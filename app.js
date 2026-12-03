@@ -341,13 +341,22 @@ function renderBody(cols){
     cols.forEach(function(col, i){
       const td = el('td');
       td.dataset.col = String(i);
+      td.dataset.label = row.label;
       if (col.kind === 'ph') td.classList.add('is-ph');
       const v = cellValue(col, row);
       td.textContent = v.text;
       if (v.cls) td.className = td.className ? td.className + ' ' + v.cls : v.cls;
+      if (v.cls && v.cls.indexOf('cell-empty') >= 0){
+        td.textContent = '';
+        const dash = el('span', null, '—');
+        dash.setAttribute('aria-hidden', 'true');
+        td.appendChild(dash);
+        td.appendChild(el('span', 'vh', '未填'));
+      }
       if (v.seal){
         const seal = el('span', 'seal');
         seal.appendChild(el('span', null, '最低'));
+        seal.appendChild(el('span', 'vh', '最低总合计'));
         td.appendChild(seal);
       }
       tr.appendChild(td);
@@ -390,37 +399,48 @@ function renderVerdict(cols){
     .sort(function(a, b){ return a.totals.total - b.totals.total; });
   const partial = real.filter(function(c){ return !c.totals.complete; });
 
-  box.appendChild(el('p', 'verdict__lead', '结论'));
+  if (!real.length){
+    box.hidden = true;
+    box.textContent = '';
+    return;
+  }
+  box.hidden = false;
+  box.classList.remove('is-empty');
+
+  const notes = el('div', 'verdict__notes');
+  const leadCol = el('div', 'verdict__lead-col');
+  leadCol.appendChild(el('p', 'verdict__lead', '结论'));
 
   if (!complete.length){
     box.classList.add('is-empty');
     const head = el('p', 'verdict__headline');
-    head.textContent = real.length
-      ? '已有 ' + real.length + ' 家报价，但总保费还没填全，暂时比不了高低。'
-      : '填入两家以上完整报价后，这里会自动算出最低总保费和差额。';
-    box.appendChild(head);
-    box.appendChild(el('p', 'verdict__note', '缺哪一项就留空，剩下的照常显示为 —。'));
+    head.textContent = '已有 ' + real.length + ' 家报价，但总保费还没填全，暂时比不了高低。';
+    leadCol.appendChild(head);
+    notes.appendChild(el('p', 'verdict__note', '缺哪一项就留空，剩下的照常显示为 —。'));
+    box.appendChild(leadCol);
+    box.appendChild(notes);
     return;
   }
-
-  box.classList.remove('is-empty');
   const best = complete[0];
   const head = el('p', 'verdict__headline');
   head.appendChild(el('em', null, best.data.company || '未命名公司'));
   head.appendChild(document.createTextNode(' 总合计 '));
   head.appendChild(el('span', 'verdict__figure', money(best.totals.total)));
-  box.appendChild(head);
+  leadCol.appendChild(head);
 
   if (complete.length > 1){
     const second = complete[1];
     const diff = second.totals.total - best.totals.total;
     const pct = second.totals.total ? (diff / second.totals.total * 100) : 0;
-    const line = el('p', 'verdict__lead');
-    line.textContent = '比第二名 ' + (second.data.company || '未命名公司') + ' 低 ' + money(diff) + '（-' + pct.toFixed(1) + '%）';
-    box.appendChild(line);
+    const line = el('p', 'verdict__delta');
+    line.appendChild(document.createTextNode('比第二名 '));
+    line.appendChild(el('b', null, second.data.company || '未命名公司'));
+    line.appendChild(document.createTextNode(' 低 ' + money(diff) + '（-' + pct.toFixed(1) + '%）'));
+    leadCol.appendChild(line);
   } else {
-    box.appendChild(el('p', 'verdict__lead', '目前只有一家完整报价，再填一家就能比价。'));
+    leadCol.appendChild(el('p', 'verdict__delta', '目前只有一家完整报价，再填一家就能比价。'));
   }
+  box.appendChild(leadCol);
 
   const list = el('ul', 'verdict__ranking');
   complete.forEach(function(c, i){
@@ -438,14 +458,14 @@ function renderVerdict(cols){
   });
   const limitKeys = Object.keys(limits);
   if (limitKeys.length > 1){
-    box.appendChild(el('p', 'verdict__caution',
+    notes.appendChild(el('p', 'verdict__caution',
       '各家三者险保额不一致（' + limitKeys.join(' / ') + '），总价不能直接横向比，先把保额对齐。'));
   }
 
   const withDamage = real.filter(function(c){ return (c.totals.vehicleDamage || 0) > 0; });
   const withoutDamage = real.filter(function(c){ return !(c.totals.vehicleDamage > 0); });
   if (withDamage.length && withoutDamage.length){
-    box.appendChild(el('p', 'verdict__caution',
+    notes.appendChild(el('p', 'verdict__caution',
       '车损险覆盖不一致：'
       + withDamage.map(function(c){ return (c.data.company || '未命名公司') + ' 含车损 ' + money(c.totals.vehicleDamage); }).join('、')
       + '；'
@@ -454,10 +474,81 @@ function renderVerdict(cols){
   }
 
   if (partial.length){
-    box.appendChild(el('p', 'verdict__note',
+    notes.appendChild(el('p', 'verdict__note',
       '另有 ' + partial.length + ' 家报价不完整，未参与比价：' + partial.map(function(c){ return c.data.company || '未命名公司'; }).join('、')));
   }
-  box.appendChild(el('p', 'verdict__note', '总合计 = 交强险 + 商业险小计 + 驾乘险 + 车船税（与报价单实付金额一致）；商业险小计 = 车损 + 三者 + 医保外用药 + 其他附加险。'));
+  notes.appendChild(el('p', 'verdict__note', '总合计 = 交强险 + 商业险小计 + 驾乘险 + 车船税（与报价单实付金额一致）；商业险小计 = 车损 + 三者 + 医保外用药 + 其他附加险。'));
+  box.appendChild(notes);
+}
+
+/* 移动端：表格转卡片。保费构成默认展开，其余分组折叠 */
+function cardGroups(){
+  const groups = [];
+  let cur = null;
+  ROWS.forEach(function(row){
+    if (row.group){
+      cur = { name: row.group, rows: [] };
+      groups.push(cur);
+    } else if (cur){
+      cur.rows.push(row);
+    }
+  });
+  return groups;
+}
+
+function renderCards(cols){
+  const box = document.getElementById('cards');
+  box.textContent = '';
+  const groups = cardGroups();
+
+  cols.forEach(function(col){
+    const card = el('article', 'card');
+    const head = el('header', 'card__head');
+
+    const name = el('h3', 'card__name', col.kind === 'ph' ? col.name : (col.data.company || '未命名公司'));
+    if (col.kind === 'real' && lowestCol === col && col.totals.total !== null){
+      name.appendChild(el('span', 'card__badge', '最低'));
+    }
+    head.appendChild(name);
+
+    const total = el('div', 'card__total');
+    total.textContent = (col.kind === 'real' && col.totals.total !== null)
+      ? money(col.totals.total) + (col.totals.partial ? '＊' : '')
+      : '—';
+    head.appendChild(total);
+
+    head.appendChild(el('div', 'card__meta', col.kind === 'ph' ? '等待报价' : (col.data.period || '待补保期')));
+    card.appendChild(head);
+
+    const lineOf = function(row){
+      const v = cellValue(col, row);
+      const isMoney = row.type === 'money' || row.computed;
+      const rowEl = el('div', 'card__line' + (row.total ? ' card__line--total' : ''));
+      rowEl.appendChild(el('span', 'card__label', row.label));
+      const val = el('span', 'card__value'
+        + (isMoney ? ' card__value--num' : '')
+        + (v.cls && v.cls.indexOf('cell-empty') >= 0 ? ' is-empty' : ''));
+      val.textContent = v.text;
+      rowEl.appendChild(val);
+      return rowEl;
+    };
+
+    groups.forEach(function(g, gi){
+      if (gi === 0){
+        card.appendChild(el('div', 'card__group', g.name));
+        g.rows.forEach(function(r){ card.appendChild(lineOf(r)); });
+      } else {
+        const det = document.createElement('details');
+        const sum = document.createElement('summary');
+        sum.textContent = g.name;
+        det.appendChild(sum);
+        g.rows.forEach(function(r){ det.appendChild(lineOf(r)); });
+        card.appendChild(det);
+      }
+    });
+
+    box.appendChild(card);
+  });
 }
 
 function renderMeta(){
@@ -486,6 +577,7 @@ function render(){
   computeLowest(cols);
   renderHead(cols);
   renderBody(cols);
+  renderCards(cols);
   renderTally(cols);
   renderVerdict(cols);
   document.getElementById('brief').classList.toggle('is-done', QUOTES.length > 0);
