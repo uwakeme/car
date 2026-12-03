@@ -606,8 +606,8 @@ body{
   .ledger-table thead th,
   .ledger-table tbody th[scope="row"],
   .ledger-table tbody th[scope="rowgroup"],
-  .row-total td,
-  .row-total th{ position:static; }
+  .ledger-table tbody tr.row-total th[scope="row"],
+  .ledger-table tbody tr.row-total td{ position:static; }
   .scroll-hint{ display:none; }
   .tool{ display:none; }
   .seal{ animation:none; }
