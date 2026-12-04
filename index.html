@@ -5,24 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>车险报价对照表</title>
 <meta name="description" content="各家车险公司报价逐项对照，最低总保费自动标出。">
-<link rel="stylesheet" href="styles.css?v=2026-12-03.2">
+<link rel="stylesheet" href="styles.css?v=2026-12-04.1">
 </head>
 <body>
-<div class="sheet">
+<div class="app">
 
-  <header class="masthead">
-    <div class="masthead__main">
-      <p class="eyebrow"><span class="eyebrow__mark"></span>车险比价<span class="eyebrow__sep">/</span>报价对照表<span class="serial" id="serial"></span></p>
-      <h1 class="title">车险报价对照表</h1>
-      <p class="standfirst">把各家公司的报价按保障项目逐项摊开，放在一起看：谁总价低、差在哪一项、条款有没有对齐。</p>
+  <header class="topbar">
+    <div class="topbar__id">
+      <span class="logo"><span class="logo__mark"></span>车险比价</span>
+      <span class="chip num" id="serial"></span>
     </div>
-    <div class="masthead__meta">
-      <p class="meta__title">单据信息</p>
-      <dl class="meta" id="metaList"></dl>
-    </div>
+    <p class="topbar__meta" id="topMeta"></p>
   </header>
 
-  <section class="verdict" id="verdict" aria-live="polite"></section>
+  <section class="hero">
+    <h1>车险报价对照表</h1>
+    <p class="hero__sub">把各家报价按保障项目逐项摊开：谁总价低、差在哪一项、条款有没有对齐。</p>
+  </section>
 
   <section class="brief" id="brief">
     <div class="brief__mark">填</div>
@@ -33,35 +32,47 @@
         <li>能填的：交强险、车损、三者（保额 + 保费）、驾乘人、医保外用药、其他附加险</li>
         <li>顺带记：无赔款优待系数、商业险系数、出单时间、经办人、理赔时效、救援、赠送、代扣方式</li>
         <li>填不了的项会留成「—」，不会当成 0 参与比价</li>
+        <li>车损险写 0 表示明确不投保，留空表示还没填</li>
       </ul>
     </div>
   </section>
 
-  <section class="ledger">
-    <div class="ledger__bar">
-      <h2 class="ledger__title"><span class="ledger__rule"></span>报价明细</h2>
-      <div class="ledger__tools">
-        <span class="tally" id="tally"></span>
+  <section class="kpis" id="kpis" aria-live="polite"></section>
+  <div class="notices" id="notices"></div>
+
+  <section class="panel" id="stackPanel">
+    <header class="panel__head">
+      <h2>保费构成</h2>
+      <span class="panel__hint">条形长度 = 占总保费比例</span>
+    </header>
+    <div id="stacks"></div>
+  </section>
+
+  <section class="panel" id="tablePanel">
+    <header class="panel__head">
+      <h2>逐项对照</h2>
+      <div class="panel__tools">
+        <span class="panel__hint tally" id="tally"></span>
         <button type="button" class="tool" id="sortBtn" aria-pressed="false">按总保费排序</button>
       </div>
-    </div>
-    <div class="ledger__scroll" id="scroll">
-      <table class="ledger-table" id="table">
+    </header>
+    <div class="tablewrap" id="scroll">
+      <table class="grid" id="table">
         <caption class="vh">各家车险公司报价逐项对照表</caption>
         <thead id="thead"></thead>
         <tbody id="tbody"></tbody>
       </table>
     </div>
-    <div class="cards" id="cards"></div>
-    <p class="scroll-hint">← 左右滑动查看更多公司 →</p>
+    <div class="cmp" id="cmp"></div>
+    <p class="formula" id="formula"></p>
   </section>
 
-  <footer class="colophon">
-    <p>本页为个人比价备忘，条款与价格以保险公司正式出单为准。</p>
-    <p class="colophon__meta" id="colophonMeta"></p>
+  <footer class="foot">
+    <p>个人比价备忘，条款与价格以保险公司正式出单为准。</p>
+    <p class="num" id="footMeta"></p>
   </footer>
 
 </div>
-<script src="app.js?v=2026-12-03.2" defer></script>
+<script src="app.js?v=2026-12-04.1" defer></script>
 </body>
 </html>

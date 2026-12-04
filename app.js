@@ -4,10 +4,12 @@
    你只需要维护下面两块，其余代码不用动：
 
    1) META   —— 单据抬头（保险期间、报价截止……）
-   2) QUOTES —— 每家保险公司一条记录
+   2) QUOTES —— 每家保险公司一条记录，报价几家就写几条，数量不限
 
    金额单位统一为「元」。留空 / null 一律当成「还没填」，
    页面上显示 — ，既不会当成 0 参与比价，也不会被算进小计。
+   车损险写 0 表示「明确不投保」，留空表示「还没填」——
+   「车损覆盖是否一致」的判断只认这两种区别。
 
    一条报价的写法（示例，删掉注释也能直接抄）：
 
@@ -15,12 +17,14 @@
      company: '人保财险',
      premium: {
        compulsory: 950,        // 交强险
-       vehicleDamage: 1180,    // 车损险
+       vehicleDamage: 1180,    // 车损险（不投保就写 0）
        thirdPartyLimit: '300万',// 三者险保额
        thirdParty: 1080,       // 三者险保费
+       driverLimit: '30万',     // 驾乘险保额（每座）
        driver: 120,            // 驾乘人员补充
        medicalOutside: 88,     // 医保外用药责任
        other: 0,               // 其他附加险
+       vehicleTax: 300,        // 车船税
        total: null             // 想直接写报价单总价时填这里，会覆盖上面的求和
      },
      discount: {
@@ -34,6 +38,7 @@
        gift: '免费年检一次',
        autoDebit: '微信代扣'
      },
+     period: '保期 2026-12-28 至 2027-12-28',
      quoteDate: '2026-12-03',
      agent: '',
      remark: ''
@@ -136,11 +141,24 @@ const COMMERCIAL_PATHS = [
   'premium.other'
 ];
 
-const META_FIELDS = [
-  ['保险期间', 'period'],
-  ['报价截至', 'updatedAt'],
-  ['备注', 'note']
+/* 保费构成条：按这个顺序拆，金额为 0 的项目不画色块 */
+const STACK = [
+  { label: '交强险', path: 'premium.compulsory', color: 'var(--seg-1)' },
+  { label: '车损', path: 'premium.vehicleDamage', color: 'var(--seg-2)' },
+  { label: '三者', path: 'premium.thirdParty', color: 'var(--seg-3)' },
+  { label: '医保外用药', path: 'premium.medicalOutside', color: 'var(--seg-4)' },
+  { label: '驾乘险', path: 'premium.driver', color: 'var(--seg-5)' },
+  { label: '车船税', path: 'premium.vehicleTax', color: 'var(--seg-6)' },
+  { label: '其他附加险', path: 'premium.other', color: 'var(--seg-7)' }
 ];
+
+/* 表格列宽（px）：项目列固定，每家一列，列数多了横向滚动 */
+const COL_LABEL = 220;
+const COL_QUOTE = 200;
+const COL_DELTA = 130;
+
+/* 超过这个长度的文本默认只显示三行 */
+const LONG_TEXT = 90;
 
 /* ---------- 4. 工具 ---------- */
 function num(v){
@@ -158,7 +176,8 @@ function getPath(obj, path){
 }
 
 function money(n){
-  return (n === null || n === undefined) ? '—' : '¥' + n.toLocaleString('zh-CN');
+  if (n === null || n === undefined) return '—';
+  return '¥' + n.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function el(tag, cls, text){
@@ -166,6 +185,20 @@ function el(tag, cls, text){
   if (cls) node.className = cls;
   if (text !== undefined && text !== null) node.textContent = text;
   return node;
+}
+
+function uniq(list){
+  return list.filter(function(v, i, a){ return a.indexOf(v) === i; });
+}
+
+function nameOf(col){
+  return (col.data && col.data.company) || '未命名公司';
+}
+
+function shortName(col){
+  if (col.kind === 'ph') return col.name;
+  const parts = nameOf(col).split('·');
+  return parts.length > 1 ? parts[parts.length - 1].trim() : nameOf(col);
 }
 
 /* 总价、小计、完整度 */
@@ -195,9 +228,178 @@ function computeTotals(q){
     vehicleDamage: vehicleDamage, complete: !missing, partial: missing && total !== null };
 }
 
-/* ---------- 5. 状态与渲染 ---------- */
+/* ---------- 5. 结论模型（几家报价都适用） ---------- */
+function limitInfo(list, path){
+  const vals = list.map(function(c){ return getPath(c.data, path); });
+  const filled = vals.filter(function(v){ return !!v; });
+  const values = uniq(filled);
+  return {
+    values: values,
+    missing: vals.length - filled.length,
+    uniform: list.length > 0 && values.length === 1 && filled.length === vals.length
+  };
+}
+
+function verdictModel(cols){
+  const real = cols.filter(function(c){ return c.kind === 'real'; });
+  const complete = real
+    .filter(function(c){ return c.totals.complete && c.totals.total !== null; })
+    .sort(function(a, b){ return a.totals.total - b.totals.total; });
+
+  const m = {
+    count: real.length,
+    completeCount: complete.length,
+    best: complete[0] || null,
+    second: complete[1] || null,
+    worst: complete.length ? complete[complete.length - 1] : null,
+    spread: null,
+    pctOfBest: null,
+    damage: null,
+    exDamage: null,
+    third: limitInfo(real, 'premium.thirdPartyLimit'),
+    driver: limitInfo(real, 'premium.driverLimit'),
+    comparable: true,
+    cautions: [],
+    notes: [],
+    formula: '总合计 = 交强险 + 商业险小计 + 驾乘险 + 车船税（与报价单实付一致）；商业险小计 = 车损 + 三者 + 医保外用药 + 其他附加险。'
+  };
+
+  if (complete.length >= 2){
+    m.spread = m.worst.totals.total - m.best.totals.total;
+    m.pctOfBest = m.best.totals.total ? m.spread / m.best.totals.total * 100 : 0;
+  }
+
+  /* 车损覆盖：>0 = 投保，0 = 明确不投保，null = 还没填 */
+  const insured = real.filter(function(c){ return typeof c.totals.vehicleDamage === 'number' && c.totals.vehicleDamage > 0; });
+  const declined = real.filter(function(c){ return c.totals.vehicleDamage === 0; });
+  const unknown = real.filter(function(c){ return c.totals.vehicleDamage === null; });
+  m.damage = {
+    insured: insured,
+    declined: declined,
+    unknown: unknown,
+    mismatch: insured.length > 0 && declined.length > 0,
+    lo: insured.length ? Math.min.apply(null, insured.map(function(c){ return c.totals.vehicleDamage; })) : null,
+    hi: insured.length ? Math.max.apply(null, insured.map(function(c){ return c.totals.vehicleDamage; })) : null
+  };
+
+  if (m.damage.mismatch){
+    m.comparable = false;
+    m.cautions.push('车损险覆盖不一致：'
+      + insured.map(function(c){ return nameOf(c) + ' 含车损 ' + money(c.totals.vehicleDamage); }).join('、')
+      + '；'
+      + declined.map(function(c){ return nameOf(c) + ' 未含车损'; }).join('、')
+      + '。实付总额不可直接横向比，先确认要不要车损。');
+
+    /* 剔除车损后的口径：让「谁更便宜」回到可比的基础上。
+       车损险还没填的报价算不出这个口径，不参与。 */
+    const usable = complete.filter(function(c){ return c.totals.vehicleDamage !== null; });
+    const list = usable.map(function(c){
+      return { col: c, total: c.totals.total - c.totals.vehicleDamage };
+    }).sort(function(a, b){ return a.total - b.total; });
+    if (usable.length < complete.length){
+      m.notes.push('剔除车损后的比较只含 ' + usable.length + ' 家（车损险已填的报价）。');
+    }
+    m.exDamage = {
+      list: list,
+      best: list[0] || null,
+      second: list[1] || null,
+      diff: list.length > 1 ? list[1].total - list[0].total : null
+    };
+  }
+
+  if (m.third.values.length > 1){
+    m.comparable = false;
+    m.cautions.push('各家三者险保额不一致（' + m.third.values.join(' / ') + '），总价不能直接横向比，先把保额对齐。');
+  }
+  if (m.driver.values.length > 1){
+    m.comparable = false;
+    m.cautions.push('各家驾乘险保额不一致（' + m.driver.values.join(' / ') + '），总价不能直接横向比，先把保额对齐。');
+  }
+
+  const missingFields = [];
+  if (unknown.length) missingFields.push('车损险');
+  if (m.third.missing) missingFields.push('三者险保额');
+  if (m.driver.missing) missingFields.push('驾乘险保额');
+  if (missingFields.length){
+    m.notes.push('还有报价没填 ' + missingFields.join('、') + '，相关判断可能不准。');
+  }
+
+  const partial = real.filter(function(c){ return !c.totals.complete; });
+  if (partial.length){
+    m.notes.push('另有 ' + partial.length + ' 家报价不完整，未参与比价：' + partial.map(nameOf).join('、'));
+  }
+
+  return m;
+}
+
+/* ---------- 6. 单格取值 ---------- */
+function cellOf(col, row){
+  if (row.computed){
+    if (row.key === 'total'){
+      const t = col.totals.total;
+      return t === null ? { text: '—', empty: true, money: true } : { text: money(t), n: t, money: true };
+    }
+    if (row.key === 'commercialSubtotal'){
+      const c = col.totals.commercial;
+      return c === null ? { text: '—', empty: true, money: true } : { text: money(c), n: c, money: true };
+    }
+  }
+  const raw = getPath(col.data, row.path);
+  if (raw === null || raw === undefined || raw === ''){
+    return { text: '—', empty: true, money: row.type === 'money' };
+  }
+  if (row.type === 'money'){
+    const n = num(raw);
+    if (n === null) return { text: String(raw), money: true };
+    return { text: money(n), n: n, money: true };
+  }
+  return { text: String(raw), money: false };
+}
+
+/* 差额（金额行：高 − 低）或差异标记（文本行） */
+function deltaOf(cols, row){
+  const cells = cols.map(function(c){ return cellOf(c, row); });
+  if (row.type === 'money' || row.computed){
+    const nums = cells.filter(function(c){ return typeof c.n === 'number'; }).map(function(c){ return c.n; });
+    if (nums.length < 2) return { kind: 'none' };
+    const max = Math.max.apply(null, nums), min = Math.min.apply(null, nums);
+    if (max === min) return { kind: 'same', value: 0 };
+    return { kind: 'diff', value: max - min };
+  }
+  const texts = cells.map(function(c){ return c.empty ? '' : c.text; });
+  if (uniq(texts).length < 2) return { kind: 'none' };
+  return { kind: 'textdiff' };
+}
+
+/* 这一行里数值最低的是第几列；都一样或不可比时返回 -1 */
+function lowerIdx(cols, row){
+  const nums = cols.map(function(c){
+    const cell = cellOf(c, row);
+    return typeof cell.n === 'number' ? cell.n : null;
+  });
+  const valid = nums.filter(function(n){ return n !== null; });
+  if (valid.length < 2) return -1;
+  const min = Math.min.apply(null, valid), max = Math.max.apply(null, valid);
+  if (min === max) return -1;
+  return nums.indexOf(min);
+}
+
+/* 长文本：超过三行就折叠，附一个展开按钮 */
+function appendLongText(parent, text){
+  if (text.length <= LONG_TEXT){
+    parent.appendChild(el('span', 'cell-text__body', text));
+    return;
+  }
+  const body = el('span', 'cell-text__body is-clamped', text);
+  parent.appendChild(body);
+  const btn = el('button', 'more', '展开');
+  btn.type = 'button';
+  btn.setAttribute('aria-expanded', 'false');
+  parent.appendChild(btn);
+}
+
+/* ---------- 7. 状态与渲染 ---------- */
 let sortByPrice = false;
-let lowestCol = null;
 
 function buildColumns(){
   const cols = QUOTES.map(function(q){
@@ -228,141 +430,235 @@ function buildColumns(){
   return cols;
 }
 
-function computeLowest(cols){
-  let best = null;
-  cols.forEach(function(c){
-    if (c.kind !== 'real' || !c.totals.complete || c.totals.total === null) return;
-    if (!best || c.totals.total < best.totals.total) best = c;
-  });
-  lowestCol = best;
+function renderTop(){
+  document.getElementById('serial').textContent = META.serial || '';
+  const parts = [];
+  if (META.period) parts.push('保险期间 ' + META.period);
+  if (META.updatedAt) parts.push('报价截至 ' + META.updatedAt);
+  if (META.note) parts.push(META.note);
+  document.getElementById('topMeta').textContent = parts.join(' · ');
 }
 
-function renderHead(cols){
-  const thead = document.getElementById('thead');
-  thead.textContent = '';
+function kpiItems(vm){
+  const items = [];
+  if (vm.best){
+    items.push({ label: '最低总保费', value: money(vm.best.totals.total), note: nameOf(vm.best) });
+  }
+  if (vm.spread !== null){
+    items.push({
+      label: vm.completeCount === 2 ? '两份报价差额' : '最高与最低差额',
+      value: money(vm.spread),
+      note: nameOf(vm.worst) + ' 高出 ' + vm.pctOfBest.toFixed(1) + '%'
+    });
+  }
+  if (vm.damage && vm.damage.mismatch){
+    const d = vm.damage;
+    items.push({
+      label: '车损险保费',
+      value: d.insured.length === 1 ? money(d.lo) : money(d.lo) + ' ~ ' + money(d.hi),
+      note: d.insured.length + ' 家含车损 · ' + d.declined.length + ' 家未含'
+    });
+    if (vm.exDamage && vm.exDamage.best){
+      items.push({
+        label: '剔除车损后最低',
+        value: money(vm.exDamage.best.total),
+        note: nameOf(vm.exDamage.best.col) + (vm.exDamage.diff !== null ? '，比第二名低 ' + money(vm.exDamage.diff) : ''),
+        cls: 'kpi--good'
+      });
+    }
+  } else {
+    if (vm.third.uniform) items.push({ label: '三者险保额', value: vm.third.values[0], note: '各家一致' });
+    if (vm.driver.uniform) items.push({ label: '驾乘险保额', value: vm.driver.values[0], note: '各家一致' });
+  }
+  return items;
+}
 
-  const tr = document.createElement('tr');
-  const corner = el('th', 'corner', '保障项目 ＼ 保险公司');
-  corner.setAttribute('scope', 'col');
-  tr.appendChild(corner);
+function renderKpis(vm){
+  const box = document.getElementById('kpis');
+  box.textContent = '';
+  kpiItems(vm).forEach(function(it){
+    const k = el('article', 'kpi' + (it.cls ? ' ' + it.cls : ''));
+    k.appendChild(el('p', 'kpi__label', it.label));
+    k.appendChild(el('p', 'kpi__value', it.value));
+    k.appendChild(el('p', 'kpi__note', it.note));
+    box.appendChild(k);
+  });
+}
 
-  cols.forEach(function(col, i){
-    const th = el('th');
-    th.setAttribute('scope', 'col');
-    th.dataset.col = String(i);
-    th.classList.add('reveal');
-    th.style.animationDelay = (i * 45) + 'ms';
+function renderNotices(vm){
+  const box = document.getElementById('notices');
+  box.textContent = '';
+  vm.cautions.forEach(function(t){
+    const n = el('p', 'notice');
+    n.appendChild(el('span', 'notice__icon', '!'));
+    n.appendChild(el('span', null, t));
+    box.appendChild(n);
+  });
+  vm.notes.forEach(function(t){
+    box.appendChild(el('p', 'notice notice--note', t));
+  });
+}
 
-    const name = el('div', 'quote__name' + (col.kind === 'ph' ? ' quote__name--empty' : ''));
-    name.textContent = col.kind === 'ph' ? col.name : (col.data.company || '未命名公司');
-    th.appendChild(name);
-
+function renderStacks(cols){
+  const box = document.getElementById('stacks');
+  box.textContent = '';
+  cols.forEach(function(col){
+    const s = el('div', 'stack');
+    const top = el('div', 'stack__top');
+    top.appendChild(el('span', 'stack__name', col.kind === 'ph' ? col.name : nameOf(col)));
     const hasTotal = col.kind === 'real' && col.totals.total !== null;
-    const total = el('div', 'quote__total' + (hasTotal ? '' : ' quote__total--empty'));
-    total.textContent = hasTotal
-      ? money(col.totals.total) + (col.totals.partial ? '＊' : '')
-      : '—';
-    th.appendChild(total);
+    top.appendChild(el('span', 'stack__total', hasTotal ? money(col.totals.total) + (col.totals.partial ? '＊' : '') : '—'));
+    s.appendChild(top);
 
-    const meta = el('div', 'quote__meta');
-    meta.textContent = col.kind === 'ph'
-      ? '等待报价'
-      : (col.data.period || col.data.quoteDate || '待补报价时间');
-    th.appendChild(meta);
-
-    tr.appendChild(th);
-  });
-
-  thead.appendChild(tr);
-}
-
-function cellValue(col, row){
-  if (col.kind === 'ph'){
-    return { text: '—', cls: 'cell-empty' };
-  }
-
-  if (row.computed){
-    if (row.key === 'total'){
-      const t = col.totals.total;
-      if (t === null) return { text: '—', cls: 'cell-num cell-empty' };
-      const isLow = lowestCol === col;
-      return {
-        text: money(t) + (col.totals.partial ? '＊' : ''),
-        cls: 'cell-num' + (isLow ? ' is-low' : ''),
-        seal: isLow
-      };
-    }
-    if (row.key === 'commercialSubtotal'){
-      const c = col.totals.commercial;
-      if (c === null) return { text: '—', cls: 'cell-num cell-empty' };
-      return { text: money(c), cls: 'cell-num' };
-    }
-  }
-
-  const raw = getPath(col.data, row.path);
-  if (raw === null || raw === undefined || raw === ''){
-    return { text: '—', cls: row.type === 'money' ? 'cell-num cell-empty' : 'cell-empty' };
-  }
-  if (row.type === 'money'){
-    const n = num(raw);
-    if (n === null) return { text: String(raw), cls: 'cell-num' };
-    return { text: money(n), cls: 'cell-num' };
-  }
-  return { text: String(raw), cls: 'cell-text' };
-}
-
-function renderBody(cols){
-  const tbody = document.getElementById('tbody');
-  tbody.textContent = '';
-
-  ROWS.forEach(function(row){
-    const tr = document.createElement('tr');
-    if (row.total) tr.classList.add('row-total');
-
-    if (row.group){
-      tr.classList.add('group-row');
-      const th = el('th', null, row.group);
-      th.setAttribute('scope', 'rowgroup');
-      tr.appendChild(th);
-      const td = el('td', 'group-rule');
-      td.colSpan = Math.max(cols.length, 1);
-      tr.appendChild(td);
-      tbody.appendChild(tr);
+    if (!hasTotal){
+      s.appendChild(el('p', 'stack__empty', col.kind === 'ph' ? '等待报价' : '总保费还没填全，暂不画构成条'));
+      box.appendChild(s);
       return;
     }
 
-    const th = el('th', null, row.label);
-    th.setAttribute('scope', 'row');
-    if (row.note){
-      th.appendChild(el('span', 'rh-note', row.note));
+    const bar = el('div', 'stack__bar');
+    const keys = el('div', 'stack__keys');
+    STACK.forEach(function(seg){
+      const n = num(getPath(col.data, seg.path));
+      if (n === null) return;
+      if (n > 0){
+        const d = el('div', 'stack__seg');
+        d.style.width = (n / col.totals.total * 100) + '%';
+        d.style.background = seg.color;
+        d.title = seg.label + ' ' + money(n);
+        bar.appendChild(d);
+      }
+      const k = el('span');
+      const dot = el('i');
+      dot.style.background = seg.color;
+      k.appendChild(dot);
+      k.appendChild(document.createTextNode(seg.label + ' '));
+      k.appendChild(el('b', null, n > 0 ? money(n) : (seg.path === 'premium.vehicleDamage' ? '未投保' : money(0))));
+      keys.appendChild(k);
+    });
+    s.appendChild(bar);
+    s.appendChild(keys);
+    box.appendChild(s);
+  });
+}
+
+function renderTable(cols, vm){
+  const table = document.getElementById('table');
+  table.style.minWidth = (COL_LABEL + cols.length * COL_QUOTE + COL_DELTA) + 'px';
+
+  const thead = document.getElementById('thead');
+  thead.textContent = '';
+  const hr = el('tr');
+  hr.appendChild(el('th', 'is-label', '保障项目'));
+  cols.forEach(function(col, i){
+    const th = el('th', 'is-quote');
+    th.dataset.col = String(i);
+    const ph = col.kind === 'ph';
+    th.appendChild(el('div', 'co__name' + (ph ? ' co__name--empty' : ''), ph ? col.name : nameOf(col)));
+    const hasTotal = !ph && col.totals.total !== null;
+    const total = el('div', 'co__total' + (hasTotal ? '' : ' co__total--empty'),
+      hasTotal ? money(col.totals.total) + (col.totals.partial ? '＊' : '') : '—');
+    if (hasTotal && vm.comparable && col === vm.best){
+      total.appendChild(el('span', 'tag-low', '最低'));
     }
+    th.appendChild(total);
+    th.appendChild(el('div', 'co__meta', ph ? '等待报价' : (col.data.period || col.data.quoteDate || '待补保期')));
+    hr.appendChild(th);
+  });
+  const dth = el('th', 'is-delta', '差额 / 差异');
+  dth.title = '金额行：高 − 低；文本行：各家内容是否一致';
+  hr.appendChild(dth);
+  thead.appendChild(hr);
+
+  const tbody = document.getElementById('tbody');
+  tbody.textContent = '';
+  ROWS.forEach(function(row){
+    if (row.group){
+      const gtr = el('tr', 'is-group');
+      const gth = el('th', null, row.group);
+      gth.colSpan = cols.length + 2;
+      gtr.appendChild(gth);
+      tbody.appendChild(gtr);
+      return;
+    }
+
+    const tr = el('tr', row.total ? 'is-total' : null);
+    const th = el('th');
+    th.appendChild(document.createTextNode(row.label));
+    if (row.note) th.appendChild(el('span', 'rh-note', row.note));
     tr.appendChild(th);
 
+    const low = (row.total && !vm.comparable) ? -1 : lowerIdx(cols, row);
     cols.forEach(function(col, i){
-      const td = el('td');
+      const cell = cellOf(col, row);
+      const td = el('td', cell.money ? 'cell-num' : 'cell-text');
       td.dataset.col = String(i);
       td.dataset.label = row.label;
       if (col.kind === 'ph') td.classList.add('is-ph');
-      const v = cellValue(col, row);
-      td.textContent = v.text;
-      if (v.cls) td.className = td.className ? td.className + ' ' + v.cls : v.cls;
-      if (v.cls && v.cls.indexOf('cell-empty') >= 0){
-        td.textContent = '';
+      if (cell.empty){
+        td.classList.add('is-empty');
         const dash = el('span', null, '—');
         dash.setAttribute('aria-hidden', 'true');
         td.appendChild(dash);
         td.appendChild(el('span', 'vh', '未填'));
-      }
-      if (v.seal){
-        const seal = el('span', 'seal');
-        seal.appendChild(el('span', null, '最低'));
-        seal.appendChild(el('span', 'vh', '最低总合计'));
-        td.appendChild(seal);
+      } else if (cell.money){
+        td.textContent = cell.text;
+        if (i === low){
+          td.classList.add('is-lower');
+          td.appendChild(el('span', 'tag-low', '低'));
+        }
+      } else {
+        appendLongText(td, cell.text);
       }
       tr.appendChild(td);
     });
 
+    const d = deltaOf(cols, row);
+    const dtd = el('td', 'cell-delta');
+    if (d.kind === 'same') dtd.textContent = '—';
+    else if (d.kind === 'diff'){ dtd.textContent = money(d.value); dtd.classList.add('is-diff'); }
+    else if (d.kind === 'textdiff'){ dtd.textContent = '不同'; dtd.classList.add('is-text'); }
+    tr.appendChild(dtd);
     tbody.appendChild(tr);
+  });
+}
+
+/* 手机：按项目把各家左右并排，比价页在手机上仍然是对比 */
+function renderCmp(cols, vm){
+  const box = document.getElementById('cmp');
+  box.textContent = '';
+  ROWS.forEach(function(row){
+    if (row.group){
+      box.appendChild(el('div', 'cmp__group', row.group));
+      return;
+    }
+    const item = el('div', 'cmp__item');
+    const lab = el('div', 'cmp__label', row.label);
+    if (row.note) lab.appendChild(el('span', null, row.note));
+    item.appendChild(lab);
+
+    const vals = el('div', 'cmp__vals' + (row.type === 'text' ? ' cmp__vals--stack' : ''));
+    const low = (row.total && !vm.comparable) ? -1 : lowerIdx(cols, row);
+    cols.forEach(function(col, i){
+      const cell = cellOf(col, row);
+      const v = el('div', 'cmp__val'
+        + (cell.empty ? ' is-empty' : '')
+        + (i === low ? ' is-lower' : ''));
+      v.appendChild(el('small', null, shortName(col)));
+      if (cell.money){
+        v.appendChild(el('b', null, cell.text));
+        if (i === low) v.appendChild(el('span', 'tag-low', '低'));
+      } else {
+        appendLongText(v, cell.text);
+      }
+      vals.appendChild(v);
+    });
+    item.appendChild(vals);
+
+    const d = deltaOf(cols, row);
+    if (d.kind === 'diff') item.appendChild(el('div', 'cmp__delta is-diff', '差额 ' + money(d.value)));
+    else if (d.kind === 'textdiff') item.appendChild(el('div', 'cmp__delta', '各家内容不同'));
+    box.appendChild(item);
   });
 }
 
@@ -389,201 +685,34 @@ function renderTally(cols){
   tally.textContent = '已填 ' + real.length + ' 家 · 字段 ' + filled + '/' + total;
 }
 
-function renderVerdict(cols){
-  const box = document.getElementById('verdict');
-  box.textContent = '';
-
-  const real = cols.filter(function(c){ return c.kind === 'real'; });
-  const complete = real
-    .filter(function(c){ return c.totals.complete && c.totals.total !== null; })
-    .sort(function(a, b){ return a.totals.total - b.totals.total; });
-  const partial = real.filter(function(c){ return !c.totals.complete; });
-
-  if (!real.length){
-    box.hidden = true;
-    box.textContent = '';
-    return;
-  }
-  box.hidden = false;
-  box.classList.remove('is-empty');
-
-  const notes = el('div', 'verdict__notes');
-  const leadCol = el('div', 'verdict__lead-col');
-  leadCol.appendChild(el('p', 'verdict__lead', '结论'));
-
-  if (!complete.length){
-    box.classList.add('is-empty');
-    const head = el('p', 'verdict__headline');
-    head.textContent = '已有 ' + real.length + ' 家报价，但总保费还没填全，暂时比不了高低。';
-    leadCol.appendChild(head);
-    notes.appendChild(el('p', 'verdict__note', '缺哪一项就留空，剩下的照常显示为 —。'));
-    box.appendChild(leadCol);
-    box.appendChild(notes);
-    return;
-  }
-  const best = complete[0];
-  const head = el('p', 'verdict__headline');
-  head.appendChild(el('em', null, best.data.company || '未命名公司'));
-  head.appendChild(document.createTextNode(' 总合计 '));
-  head.appendChild(el('span', 'verdict__figure', money(best.totals.total)));
-  leadCol.appendChild(head);
-
-  if (complete.length > 1){
-    const second = complete[1];
-    const diff = second.totals.total - best.totals.total;
-    const pct = second.totals.total ? (diff / second.totals.total * 100) : 0;
-    const line = el('p', 'verdict__delta');
-    line.appendChild(document.createTextNode('比第二名 '));
-    line.appendChild(el('b', null, second.data.company || '未命名公司'));
-    line.appendChild(document.createTextNode(' 低 ' + money(diff) + '（-' + pct.toFixed(1) + '%）'));
-    leadCol.appendChild(line);
-  } else {
-    leadCol.appendChild(el('p', 'verdict__delta', '目前只有一家完整报价，再填一家就能比价。'));
-  }
-  box.appendChild(leadCol);
-
-  const list = el('ul', 'verdict__ranking');
-  complete.forEach(function(c, i){
-    const li = el('li', i === 0 ? 'is-top' : null);
-    li.appendChild(el('b', null, (c.data.company || '未命名公司')));
-    li.appendChild(document.createTextNode(money(c.totals.total)));
-    list.appendChild(li);
-  });
-  box.appendChild(list);
-
-  const limits = {};
-  real.forEach(function(c){
-    const lim = getPath(c.data, 'premium.thirdPartyLimit');
-    if (lim) limits[String(lim)] = true;
-  });
-  const limitKeys = Object.keys(limits);
-  if (limitKeys.length > 1){
-    notes.appendChild(el('p', 'verdict__caution',
-      '各家三者险保额不一致（' + limitKeys.join(' / ') + '），总价不能直接横向比，先把保额对齐。'));
-  }
-
-  const withDamage = real.filter(function(c){ return (c.totals.vehicleDamage || 0) > 0; });
-  const withoutDamage = real.filter(function(c){ return !(c.totals.vehicleDamage > 0); });
-  if (withDamage.length && withoutDamage.length){
-    notes.appendChild(el('p', 'verdict__caution',
-      '车损险覆盖不一致：'
-      + withDamage.map(function(c){ return (c.data.company || '未命名公司') + ' 含车损 ' + money(c.totals.vehicleDamage); }).join('、')
-      + '；'
-      + withoutDamage.map(function(c){ return (c.data.company || '未命名公司') + ' 未含车损'; }).join('、')
-      + '。两者实付总额不可直接横向比，先确认是否需要车损。'));
-  }
-
-  if (partial.length){
-    notes.appendChild(el('p', 'verdict__note',
-      '另有 ' + partial.length + ' 家报价不完整，未参与比价：' + partial.map(function(c){ return c.data.company || '未命名公司'; }).join('、')));
-  }
-  notes.appendChild(el('p', 'verdict__note', '总合计 = 交强险 + 商业险小计 + 驾乘险 + 车船税（与报价单实付金额一致）；商业险小计 = 车损 + 三者 + 医保外用药 + 其他附加险。'));
-  box.appendChild(notes);
-}
-
-/* 移动端：表格转卡片。保费构成默认展开，其余分组折叠 */
-function cardGroups(){
-  const groups = [];
-  let cur = null;
-  ROWS.forEach(function(row){
-    if (row.group){
-      cur = { name: row.group, rows: [] };
-      groups.push(cur);
-    } else if (cur){
-      cur.rows.push(row);
-    }
-  });
-  return groups;
-}
-
-function renderCards(cols){
-  const box = document.getElementById('cards');
-  box.textContent = '';
-  const groups = cardGroups();
-
-  cols.forEach(function(col){
-    const card = el('article', 'card');
-    const head = el('header', 'card__head');
-
-    const name = el('h3', 'card__name', col.kind === 'ph' ? col.name : (col.data.company || '未命名公司'));
-    if (col.kind === 'real' && lowestCol === col && col.totals.total !== null){
-      name.appendChild(el('span', 'card__badge', '最低'));
-    }
-    head.appendChild(name);
-
-    const total = el('div', 'card__total');
-    total.textContent = (col.kind === 'real' && col.totals.total !== null)
-      ? money(col.totals.total) + (col.totals.partial ? '＊' : '')
-      : '—';
-    head.appendChild(total);
-
-    head.appendChild(el('div', 'card__meta', col.kind === 'ph' ? '等待报价' : (col.data.period || '待补保期')));
-    card.appendChild(head);
-
-    const lineOf = function(row){
-      const v = cellValue(col, row);
-      const isMoney = row.type === 'money' || row.computed;
-      const rowEl = el('div', 'card__line' + (row.total ? ' card__line--total' : ''));
-      rowEl.appendChild(el('span', 'card__label', row.label));
-      const val = el('span', 'card__value'
-        + (isMoney ? ' card__value--num' : '')
-        + (v.cls && v.cls.indexOf('cell-empty') >= 0 ? ' is-empty' : ''));
-      val.textContent = v.text;
-      rowEl.appendChild(val);
-      return rowEl;
-    };
-
-    groups.forEach(function(g, gi){
-      if (gi === 0){
-        card.appendChild(el('div', 'card__group', g.name));
-        g.rows.forEach(function(r){ card.appendChild(lineOf(r)); });
-      } else {
-        const det = document.createElement('details');
-        const sum = document.createElement('summary');
-        sum.textContent = g.name;
-        det.appendChild(sum);
-        g.rows.forEach(function(r){ det.appendChild(lineOf(r)); });
-        card.appendChild(det);
-      }
-    });
-
-    box.appendChild(card);
-  });
-}
-
-function renderMeta(){
-  const list = document.getElementById('metaList');
-  list.textContent = '';
-  META_FIELDS.forEach(function(pair){
-    const value = META[pair[1]];
-    if (pair[1] === 'note' && !value) return;
-    list.appendChild(el('dt', null, pair[0]));
-    const dd = el('dd', value ? null : 'is-empty', value || '待填');
-    list.appendChild(dd);
-  });
-  document.getElementById('serial').textContent = META.serial || '';
-}
-
-function renderColophon(){
+function renderFoot(){
   const now = new Date();
   const pad = function(n){ return String(n).padStart(2, '0'); };
-  const stamp = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes());
-  document.getElementById('colophonMeta').textContent =
-    '生成于 ' + stamp + ' · 共 ' + QUOTES.length + ' 家报价';
+  const stamp = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate())
+    + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes());
+  document.getElementById('footMeta').textContent = '生成于 ' + stamp + ' · 共 ' + QUOTES.length + ' 家报价';
 }
 
 function render(){
   const cols = buildColumns();
-  computeLowest(cols);
-  renderHead(cols);
-  renderBody(cols);
-  renderCards(cols);
+  const vm = verdictModel(cols);
+  const empty = QUOTES.length === 0;
+
+  document.getElementById('brief').hidden = !empty;
+  document.getElementById('kpis').hidden = empty;
+  document.getElementById('notices').hidden = empty;
+  document.getElementById('stackPanel').hidden = empty;
+
+  renderKpis(vm);
+  renderNotices(vm);
+  renderStacks(cols);
+  renderTable(cols, vm);
+  renderCmp(cols, vm);
   renderTally(cols);
-  renderVerdict(cols);
-  document.getElementById('brief').classList.toggle('is-done', QUOTES.length > 0);
+  document.getElementById('formula').textContent = vm.formula;
 }
 
-/* ---------- 6. 交互 ---------- */
+/* ---------- 8. 交互 ---------- */
 function initSort(){
   const btn = document.getElementById('sortBtn');
   btn.addEventListener('click', function(){
@@ -591,6 +720,19 @@ function initSort(){
     btn.setAttribute('aria-pressed', sortByPrice ? 'true' : 'false');
     btn.textContent = sortByPrice ? '恢复填写顺序' : '按总保费排序';
     render();
+  });
+}
+
+function initMore(){
+  const panel = document.getElementById('tablePanel');
+  panel.addEventListener('click', function(e){
+    const btn = e.target.closest('.more');
+    if (!btn || !panel.contains(btn)) return;
+    const body = btn.previousElementSibling;
+    if (!body) return;
+    const open = body.classList.toggle('is-open');
+    btn.textContent = open ? '收起' : '展开';
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
   });
 }
 
@@ -614,10 +756,11 @@ function initColumnFocus(){
 }
 
 function init(){
-  renderMeta();
-  renderColophon();
+  renderTop();
+  renderFoot();
   render();
   initSort();
+  initMore();
   initColumnFocus();
 }
 
